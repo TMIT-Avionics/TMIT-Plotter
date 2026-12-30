@@ -287,6 +287,8 @@ jobs:
         with:
           body_path: RELEASE_NOTES.md
           files: |
-            release-assets/*
+            release-assets/tmit-*.zip
+            release-assets/tmit-*.tar.gz
+            release-assets/SHA256SUMS.txt
           draft: false
           prerelease: false

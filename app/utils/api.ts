@@ -1,7 +1,7 @@
 // Client-side API wrapper with X-TMIT-Token authorization and daemon health probing
 
 export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '0.0.0';
-export const GITHUB_REPO = 'pashyatidar/tmit-plotter-2025-26';
+export const GITHUB_REPO = 'TMIT-Avionics/TMIT-Plotter';
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
 
 export interface DaemonHealth {
