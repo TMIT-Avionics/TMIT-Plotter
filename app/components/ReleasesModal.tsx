@@ -37,20 +37,37 @@ interface ReleasesModalProps {
     daemonVersion: string | null;
 }
 
-type PlatformKey = 'windows-x86_64' | 'macos-arm64' | 'macos-x86_64' | 'linux-x86_64' | null;
+type PlatformKey = 'windows-x86_64' | 'macos-arm64' | 'macos-x86_64' | 'macos-any' | 'linux-x86_64' | null;
 
-function detectPlatform(): PlatformKey {
+function detectPlatformFallback(): PlatformKey {
     if (typeof navigator === 'undefined') return null;
     const ua = navigator.userAgent.toLowerCase();
     const platform = (navigator.platform || '').toLowerCase();
     if (ua.includes('win') || platform.includes('win')) return 'windows-x86_64';
     if (ua.includes('mac') || platform.includes('mac')) {
-        // Browsers often mask Apple Silicon in UA, default to ARM64 on modern Macs with both listed below
-        if (ua.includes('arm') || ua.includes('aarch64')) return 'macos-arm64';
-        return 'macos-arm64';
+        if (ua.includes('arm64') || ua.includes('aarch64')) return 'macos-arm64';
+        // Browsers often mask Mac CPU architecture; avoid guessing the wrong binary.
+        return 'macos-any';
     }
     if (ua.includes('linux') || platform.includes('linux')) return 'linux-x86_64';
     return null;
+}
+
+async function detectPlatformAccurate(): Promise<PlatformKey> {
+    const fallback = detectPlatformFallback();
+    if (fallback !== 'macos-any') return fallback;
+    try {
+        const uad = (navigator as Navigator & {
+            userAgentData?: { getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string }> };
+        }).userAgentData;
+        const hints = await uad?.getHighEntropyValues?.(['architecture']);
+        const arch = hints?.architecture?.toLowerCase() || '';
+        if (arch.includes('arm')) return 'macos-arm64';
+        if (arch.includes('x86')) return 'macos-x86_64';
+    } catch {
+        // Ignore browsers without Client Hints support
+    }
+    return 'macos-any';
 }
 
 function formatBytes(bytes: number): string {
@@ -83,7 +100,11 @@ export default function ReleasesModal({
     const [detectedPlatform, setDetectedPlatform] = useState<PlatformKey>(null);
 
     useEffect(() => {
-        setDetectedPlatform(detectPlatform());
+        let active = true;
+        detectPlatformAccurate().then((p) => {
+            if (active) setDetectedPlatform(p);
+        });
+        return () => { active = false; };
     }, []);
 
     const fetchReleases = useCallback(async (force: boolean = false) => {
@@ -122,9 +143,11 @@ export default function ReleasesModal({
     const latestRelease = releases.find(r => !r.prerelease) || releases[0] || null;
     const hasVersionMismatch = Boolean(daemonVersion && daemonVersion !== APP_VERSION);
     const latestTagStripped = latestRelease ? latestRelease.tag_name.replace(/^v/, '') : null;
-    const recommendedAsset = latestRelease && detectedPlatform
-        ? latestRelease.assets.find(a => a.name.includes(detectedPlatform)) || null
-        : null;
+    const recommendedAssets = latestRelease && detectedPlatform
+        ? detectedPlatform === 'macos-any'
+            ? latestRelease.assets.filter(a => a.name.includes('macos-arm64') || a.name.includes('macos-x86_64'))
+            : latestRelease.assets.filter(a => a.name.includes(detectedPlatform))
+        : [];
 
     return (
         <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4">
@@ -212,23 +235,30 @@ export default function ReleasesModal({
                     )}
 
                     {/* Recommended Latest Download */}
-                    {recommendedAsset && latestRelease && (
-                        <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    {recommendedAssets.length > 0 && latestRelease && (
+                        <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20 flex flex-col gap-3">
                             <div>
                                 <div className="flex items-center gap-2 text-xs font-bold text-blue-900 dark:text-blue-200">
                                     <CheckCircle2 size={14} className="text-blue-600 dark:text-blue-400" />
                                     Latest Release: <span className="font-mono">{latestRelease.tag_name}</span>
                                 </div>
                                 <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                                    Recommended: {getPlatformLabel(recommendedAsset.name)} ({formatBytes(recommendedAsset.size)})
+                                    {recommendedAssets.length === 1
+                                        ? `Recommended: ${getPlatformLabel(recommendedAssets[0].name)} (${formatBytes(recommendedAssets[0].size)})`
+                                        : 'Choose your Mac chip (Apple Menu → About This Mac → Chip / Processor):'}
                                 </div>
                             </div>
-                            <a
-                                href={recommendedAsset.browser_download_url}
-                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm shrink-0"
-                            >
-                                <Download size={14} /> Download
-                            </a>
+                            <div className="flex flex-wrap gap-2">
+                                {recommendedAssets.map((asset) => (
+                                    <a
+                                        key={asset.id}
+                                        href={asset.browser_download_url}
+                                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm shrink-0"
+                                    >
+                                        <Download size={14} /> {recommendedAssets.length === 1 ? 'Download' : getPlatformLabel(asset.name)}
+                                    </a>
+                                ))}
+                            </div>
                         </div>
                     )}
 
