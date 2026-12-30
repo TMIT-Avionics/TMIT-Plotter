@@ -1,0 +1,292 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag to build (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-frontend:
+    name: Build Frontend Static Export
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (v20)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Verify Version Sync Against Release Tag
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ inputs.version || '' }}"
+          fi
+          EXPECTED="${TAG#v}"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          CARGO_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' daemon/Cargo.toml | head -n 1)"
+          echo "Tag: ${TAG} | package.json: ${PKG_VER} | daemon/Cargo.toml: ${CARGO_VER}"
+          if [ "$PKG_VER" != "$CARGO_VER" ]; then
+            echo "Version mismatch between package.json (${PKG_VER}) and daemon/Cargo.toml (${CARGO_VER})!"
+            exit 1
+          fi
+          if [ -n "$EXPECTED" ] && [ "$PKG_VER" != "$EXPECTED" ]; then
+            echo "Release tag (${TAG}) does not match package version (${PKG_VER})! Run ./scripts/bump_version.sh ${EXPECTED}"
+            exit 1
+          fi
+
+      - name: Install Frontend Dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Verify Dependency Patches & Worker Sync
+        run: npm run verify:patches
+
+      - name: Run Typecheck, Lint & Tests
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+
+      - name: Build Next.js Static Export
+        run: npm run build
+
+      - name: Verify Static Export Assets
+        run: |
+          test -f out/index.html || { echo "out/index.html not found!"; exit 1; }
+          test -f public/maplibre-gl-worker.mjs || { echo "public/maplibre-gl-worker.mjs not found!"; exit 1; }
+
+      - name: Upload Static Export Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: out/
+          retention-days: 1
+
+  build-release:
+    name: Build ${{ matrix.platform.name }}
+    needs: build-frontend
+    runs-on: ${{ matrix.platform.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_name: tmit.exe
+            archive_name: tmit-{VERSION}-windows-x86_64.zip
+            archive_type: zip
+            rustflags: "-C target-feature=+crt-static"
+            can_run: true
+
+          - name: macOS Apple Silicon (ARM64)
+            os: macos-14
+            target: aarch64-apple-darwin
+            bin_name: tmit
+            archive_name: tmit-{VERSION}-macos-arm64.tar.gz
+            archive_type: targz
+            rustflags: ""
+            can_run: true
+
+          - name: macOS Intel (x86_64)
+            os: macos-13
+            target: x86_64-apple-darwin
+            bin_name: tmit
+            archive_name: tmit-{VERSION}-macos-x86_64.tar.gz
+            archive_type: targz
+            rustflags: ""
+            can_run: true
+
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bin_name: tmit
+            archive_name: tmit-{VERSION}-linux-x86_64.tar.gz
+            archive_type: targz
+            rustflags: ""
+            can_run: true
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Frontend Static Export
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: out
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform.target }}
+
+      - name: Cache Rust Dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+          key: ${{ matrix.platform.target }}
+
+      - name: Install Linux Dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev pkg-config
+
+      - name: Build Rust Daemon Single Binary
+        shell: bash
+        env:
+          RUSTFLAGS: ${{ matrix.platform.rustflags }}
+        run: |
+          cd daemon
+          cargo build --release --target ${{ matrix.platform.target }} --bin daemon
+
+      - name: Rename Executable
+        shell: bash
+        run: |
+          mkdir -p dist
+          SRC="daemon/target/${{ matrix.platform.target }}/release/daemon"
+          if [ -f "${SRC}.exe" ]; then
+            cp "${SRC}.exe" "dist/${{ matrix.platform.bin_name }}"
+          else
+            cp "${SRC}" "dist/${{ matrix.platform.bin_name }}"
+            chmod +x "dist/${{ matrix.platform.bin_name }}"
+          fi
+
+      - name: Run Smoke Test on Host Machine
+        if: matrix.platform.can_run
+        shell: bash
+        run: |
+          EXE="dist/${{ matrix.platform.bin_name }}"
+          echo "=== 1. Checking Stamped Version ==="
+          $EXE --version
+
+          echo "=== 2. Running Embedded UI & Health Smoke Test ==="
+          $EXE --headless --check
+
+      - name: Determine Version
+        shell: bash
+        id: get_version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ inputs.version || 'v0.1.0' }}"
+          fi
+          echo "VERSION=${TAG}" >> $GITHUB_OUTPUT
+
+      - name: Package Release Archive
+        shell: bash
+        run: |
+          VERSION="${{ steps.get_version.outputs.VERSION }}"
+          ARCHIVE="${{ matrix.platform.archive_name }}"
+          ARCHIVE="${ARCHIVE/\{VERSION\}/$VERSION}"
+          echo "Creating archive: $ARCHIVE"
+
+          # Add default documentation / quick start
+          printf '%s\n' \
+            "TMIT Ground Station & Flight Telemetry Plotter" \
+            "===============================================" \
+            "1. Double-click the executable to launch." \
+            "2. Your default web browser will open http://localhost:3000 automatically." \
+            "3. Plug in your telemetry radio transceiver USB dongle." \
+            "4. Select your serial port in the UI, or let TMIT auto-detect it." \
+            "5. For remote teammate access over Wi-Fi/Hotspot, scan the QR code displayed in the UI." \
+            "" \
+            "Advanced configuration options are in tmit.toml (auto-generated next to this executable)." \
+            > dist/README.txt
+
+          cd dist
+          if [ "${{ matrix.platform.archive_type }}" = "zip" ]; then
+            7z a "../$ARCHIVE" "${{ matrix.platform.bin_name }}" README.txt
+          else
+            tar -czvf "../$ARCHIVE" "${{ matrix.platform.bin_name }}" README.txt
+          fi
+          cd ..
+
+          # Generate SHA-256 Checksum
+          if command -v sha256sum &> /dev/null; then
+            sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          else
+            shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
+          fi
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform.target }}
+          path: |
+            tmit-*.*
+            tmit-*.sha256
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-release
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Consolidate SHA256SUMS
+        shell: bash
+        run: |
+          cd release-assets
+          cat *.sha256 > SHA256SUMS.txt
+          rm -f *.sha256
+          ls -lah
+
+      - name: Generate Release Notes
+        id: release_notes
+        run: |
+          cat << 'EOF' > RELEASE_NOTES.md
+          ## TMIT Ground Station & Flight Telemetry Plotter
+
+          Self-contained single executable field releases. No Node.js, Python, or dev tools required.
+
+          ### Requirements per Operating System:
+          - **Windows (x86_64)**: Windows 10 or Windows 11 (64-bit). Built with static CRT (`+crt-static`); no Visual C++ Redistributable required. Plug in your USB transceiver (Silicon Labs CP210x, FTDI, or CH340).
+          - **macOS Apple Silicon (ARM64)**: macOS 12 (Monterey) or newer on Apple M1/M2/M3/M4.
+          - **macOS Intel (x86_64)**: macOS 11 (Big Sur) or newer on Intel Core x86_64 Macs.
+          - **Linux (x86_64)**: Any modern Linux distro (Ubuntu 20.04+, Debian 11+, Fedora 36+, Arch). Requires `udev` access for serial ports (`sudo usermod -a -G dialout $USER`).
+
+          ### Launch Site Quick Start:
+          1. Extract the archive and double-click `tmit` (or `tmit.exe`).
+          2. The browser automatically opens to `http://localhost:3000`.
+          3. Plug in the USB telemetry transceiver. The UI will detect candidate radio ports and connect.
+          4. Teammates can connect to your Windows Mobile Hotspot and scan the on-screen QR code.
+          5. Hit the **Quit** button in the top bar to safely commit raw telemetry logs and database WAL before powering off.
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: RELEASE_NOTES.md
+          files: |
+            release-assets/*
+          draft: false
+          prerelease: false

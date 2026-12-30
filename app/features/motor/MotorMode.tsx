@@ -87,6 +87,29 @@ const HoldToLaunchButton = ({ onLaunch }: { onLaunch: () => void }) => {
     );
 };
 
+const MetricCard = ({ label, value, unit, color = "text-slate-900 dark:text-white" }: { label: string, value: string, unit: string, color?: string }) => (
+    <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col justify-between shadow-sm">
+        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{label}</span>
+        <div className={`text-2xl font-mono font-black tracking-tight ${color}`}>
+            {value} <span className="text-[10px] text-slate-500 font-bold ml-0.5">{unit}</span>
+        </div>
+    </div>
+);
+
+const ActuatorCard = ({ label, open, angle }: { label: string, open: boolean, angle?: number }) => (
+    <div className={`flex items-center justify-between p-2.5 rounded-lg border transition-colors ${open ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'}`}>
+        <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{label}</span>
+        <div className="flex items-center gap-3">
+            {angle !== undefined && (
+                <span className="text-xs font-mono font-bold text-slate-500">{angle}°</span>
+            )}
+            <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${open ? 'bg-emerald-500 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]' : 'bg-slate-300 dark:bg-slate-600 text-slate-700 dark:text-slate-300'}`}>
+                {open ? 'OPEN' : 'CLOSED'}
+            </span>
+        </div>
+    </div>
+);
+
 export default function MotorMode({ isDark, toggleTheme, activeTab, onTabChange }: Props) {
     const [latestData, setLatestData] = useState<MotorTelemetry | null>(null);
     const [history, setHistory] = useState<number[][]>([[], [], [], [], [], []]); // [Time, RPT, IPT, PPT, MASS, THRUST]
@@ -190,29 +213,6 @@ export default function MotorMode({ isDark, toggleTheme, activeTab, onTabChange 
         }
     };
 
-    const MetricCard = ({ label, value, unit, color = "text-slate-900 dark:text-white" }: { label: string, value: string, unit: string, color?: string }) => (
-        <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col justify-between shadow-sm">
-            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{label}</span>
-            <div className={`text-2xl font-mono font-black tracking-tight ${color}`}>
-                {value} <span className="text-[10px] text-slate-500 font-bold ml-0.5">{unit}</span>
-            </div>
-        </div>
-    );
-
-    const ActuatorCard = ({ label, open, angle }: { label: string, open: boolean, angle?: number }) => (
-        <div className={`flex items-center justify-between p-2.5 rounded-lg border transition-colors ${open ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'}`}>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{label}</span>
-            <div className="flex items-center gap-3">
-                {angle !== undefined && (
-                    <span className="text-xs font-mono font-bold text-slate-500">{angle}°</span>
-                )}
-                <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${open ? 'bg-emerald-500 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]' : 'bg-slate-300 dark:bg-slate-600 text-slate-700 dark:text-slate-300'}`}>
-                    {open ? 'OPEN' : 'CLOSED'}
-                </span>
-            </div>
-        </div>
-    );
-
     const handleAction = (cmd: string) => {
         if (cmd === MOTOR_COMMANDS.ABORT) {
             if (confirm(`CRITICAL ACTION: Are you sure you want to send EMERGENCY ABORT?`)) {
@@ -229,6 +229,32 @@ export default function MotorMode({ isDark, toggleTheme, activeTab, onTabChange 
         logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [logs]);
 
+    const downloadCSV = () => {
+        if (!history || history[0].length === 0) {
+            if (typeof alert !== 'undefined') alert('No motor telemetry data to download.');
+            return;
+        }
+        const headers = ["Time_s", "RPT_psi", "IPT_psi", "PPT_psi", "Mass_kg", "Thrust_N"];
+        const rows = history[0].map((_, i) => [
+            history[0][i] ?? 0,
+            history[1][i] ?? 0,
+            history[2][i] ?? 0,
+            history[3][i] ?? 0,
+            history[4][i] ?? 0,
+            history[5][i] ?? 0,
+        ].join(","));
+        const csvContent = headers.join(",") + "\n" + rows.join("\n");
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `motor_telemetry_${new Date().toISOString()}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    };
+
     const HeaderActions = (
         <div className="flex items-center gap-3">
             <div className={`px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-widest transition-all ${getBadgeStyle(latestData?.state)}`}>
@@ -236,7 +262,7 @@ export default function MotorMode({ isDark, toggleTheme, activeTab, onTabChange 
             </div>
             
             {!isConnected ? (
-                <button onClick={connect} className="flex items-center gap-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all shadow-sm">
+                <button onClick={() => connect()} className="flex items-center gap-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all shadow-sm">
                     <Link size={14} /> CONNECT
                 </button>
             ) : (
@@ -245,7 +271,7 @@ export default function MotorMode({ isDark, toggleTheme, activeTab, onTabChange 
                 </button>
             )}
             
-            <button onClick={() => {}} className="p-1.5 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-800 flex items-center gap-2 text-[10px] font-bold uppercase transition-colors shadow-sm">
+            <button onClick={downloadCSV} className="p-1.5 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-800 flex items-center gap-2 text-[10px] font-bold uppercase transition-colors shadow-sm">
                 <Download size={12} /> CSV
             </button>
         </div>

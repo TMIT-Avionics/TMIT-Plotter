@@ -132,3 +132,96 @@ export function parseRocketPacket(buffer: ArrayBuffer): RocketPacket | null {
 
     return packet as RocketPacket;
 }
+
+// PACKET SIZE = 86 Bytes
+// 4 (Time) + 1 (Bitmask) + 8 (Env) + 12 (IMU Accel) + 12 (Accel) + 4 (Alt) + 9 (GPS) + 12 (Vel) + 12 (Pos) + 12 (Gyro)
+export const SFT_PACKET_SIZE = 86;
+
+export interface StandardFlightTelemetry {
+    timestamp: number;    // Monotonic elapsed time in ms
+    time_s: number;       // Elapsed time in seconds for plotting (timestamp / 1000.0)
+    bitmask: number;
+    pressure: number;
+    temperature: number;
+    imu_accel_x: number; imu_accel_y: number; imu_accel_z: number;
+    accel_x: number; accel_y: number; accel_z: number;
+    computed_altitude: number;
+    gps_lat: number;      // Raw scaled integer (deg * 1e7)
+    gps_lon: number;      // Raw scaled integer (deg * 1e7)
+    lat: number;          // WGS84 decimal degrees (gps_lat / 1e7) for map rendering
+    lon: number;          // WGS84 decimal degrees (gps_lon / 1e7) for map rendering
+    gps_fix: number;
+    vel_x: number; vel_y: number; vel_z: number;
+    position_x: number; position_y: number; position_z: number;
+    gyro_x: number; gyro_y: number; gyro_z: number;
+}
+
+function sanitizeFloat(val: number): number {
+    return Number.isFinite(val) ? val : 0.0;
+}
+
+export function parseStandardFlightTelemetry(buffer: ArrayBuffer): StandardFlightTelemetry | null {
+    if (buffer.byteLength < SFT_PACKET_SIZE) return null;
+    const view = new DataView(buffer);
+    let offset = 0;
+
+    const timestamp = view.getUint32(offset, true); offset += 4;
+    const bitmask = view.getUint8(offset); offset += 1;
+    const pressure = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const temperature = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+
+    const imu_accel_x = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const imu_accel_y = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const imu_accel_z = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+
+    const accel_x = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const accel_y = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const accel_z = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+
+    const computed_altitude = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+
+    const gps_lat = view.getInt32(offset, true); offset += 4;
+    const gps_lon = view.getInt32(offset, true); offset += 4;
+    const gps_fix = view.getUint8(offset); offset += 1;
+
+    const vel_x = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const vel_y = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const vel_z = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+
+    const position_x = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const position_y = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const position_z = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+
+    const gyro_x = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const gyro_y = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+    const gyro_z = sanitizeFloat(view.getFloat32(offset, true)); offset += 4;
+
+    return {
+        timestamp,
+        time_s: timestamp / 1000.0,
+        bitmask,
+        pressure,
+        temperature,
+        imu_accel_x,
+        imu_accel_y,
+        imu_accel_z,
+        accel_x,
+        accel_y,
+        accel_z,
+        computed_altitude,
+        gps_lat,
+        gps_lon,
+        lat: gps_lat / 1e7,
+        lon: gps_lon / 1e7,
+        gps_fix,
+        vel_x,
+        vel_y,
+        vel_z,
+        position_x,
+        position_y,
+        position_z,
+        gyro_x,
+        gyro_y,
+        gyro_z,
+    };
+}

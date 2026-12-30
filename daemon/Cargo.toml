@@ -1,0 +1,33 @@
+[package]
+name = "daemon"
+version = "0.1.0"
+edition = "2021"
+default-run = "daemon"
+
+[dependencies]
+tokio = { version = "1.37", features = ["full"] }
+axum = { version = "0.7", features = ["ws", "macros"] }
+serialport = "4.3"
+rusqlite = { version = "0.31", features = ["bundled"] }
+nalgebra = "0.32"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+bytes = "1.5"
+tower-http = { version = "0.5", features = ["fs", "cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tokio-stream = "0.1"
+futures-util = "0.3"
+flume = "0.11"
+sha2 = "0.10"
+chrono = "0.4"
+rand = "0.8"
+rust-embed = { version = "8.5", features = ["compression"] }
+mime_guess = "2.0"
+toml = "0.8"
+local-ip-address = "0.6"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+libc = "0.2"
+
+[dev-dependencies]
+tokio-tungstenite = "0.21"

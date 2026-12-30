@@ -1,109 +1,98 @@
-# TMIT Plotter 2025-26
+# TMIT Ground Station & Flight Telemetry Plotter
 
-A real-time telemetry visualization tool developed for the **TMIT Avionics Team**.
+Real-time rocket telemetry ground station, playback console, and post-flight analysis suite developed for the **thrustMIT Avionics Team**.
 
-This application is used to monitor, plot, and analyze GPS and sensor data from embedded systems (Arduino-based), with a modern web interface powered by 3D mapping and interactive charts.
-
----
-
-## 🚀 Features
-
-* 📍 **Real-time GPS tracking**
-* 🌍 **3D map visualization (Deck.gl)**
-* 📡 **Telemetry data plotting**
-* 🔌 **Arduino integration for live data**
-* 🧪 **Testing environment (`arduino_test`)**
-* ⚡ Built with modern web stack (Next.js + React)
+The system pairs a **Next.js + TypeScript** visualization frontend (uPlot charts, MapLibre GL + Deck.gl trajectory maps, Three.js attitude rendering) with a **Rust (`axum` / `tokio` / `rusqlite`) daemon** that embeds the static frontend via `rust-embed` into a single cross-platform executable.
 
 ---
 
-## 🛠️ Tech Stack
+## Architecture
 
-* **Frontend:** Next.js, React
-* **Styling:** Tailwind CSS
-* **Visualization:** Deck.gl (3D maps)
-* **Hardware:** Arduino (telemetry source)
-* **Other:** TypeScript
+- **Frontend (`app/`):** Static-exported Next.js 16 application (`output: 'export'` -> `out/`) supporting live telemetry (`FLIGHT`), motor test stand (`MOTOR`), CSV/database replay (`ANALYZE`), and dual-GNSS tracking (`GPS`).
+- **Daemon (`daemon/`):** Single-binary Rust backend handling USB/serial radio ingestion, raw `.bin` flight logging, SQLite WAL downsampled pyramid storage, kinematic state tracking, LAN WebSocket broadcasting, and embedded static asset serving.
+- **Configuration (`tmit.toml`):** Runtime settings for server port/binding, serial defaults, logging, and telemetry calibration.
+- **Documentation (`docs/`):**
+  - [Deployment, Hotspot & Field Operations](docs/deployment-and-hotspot.md)
+  - [Pre-Launch Field Checklist](docs/field-checklist.md)
+  - [Telemetry Contract](docs/contract.md) and [Field Dictionary](docs/field-dictionary.md)
+  - [Tracking & Kinematics Design](docs/tracking-design.md)
 
 ---
 
-## 📂 Project Structure
+## Project Structure
 
-```bash
+```text
 tmit-plotter-2025-26/
-│── app/              # Main Next.js application
-│── public/           # Static assets
-│── arduino_test/     # Arduino test scripts & data
-│── download_tiles.py # Map tile downloader (offline support)
-│── package.json      # Dependencies & scripts
-│── next.config.mjs   # Next.js config
-│── tailwind.config.ts
-│── tsconfig.json
+├── app/                # Next.js frontend (UI modes, sources, hooks, utils)
+├── daemon/             # Rust ground-station daemon (Axum, SQLite, serial, tracker)
+├── docs/               # Operational guides, telemetry schema, and design specs
+├── fixtures/           # Sample binary/CSV flight fixtures and reference oracles
+├── public/             # Static assets, worker bundles, and offline map tiles
+├── scripts/            # Build, dependency patching, and verification scripts
+├── arduino_test/       # Hardware bench-test sketches
+├── download_tiles.py   # Offline raster map tile downloader
+├── tmit.toml           # Default daemon configuration
+└── package.json        # Frontend dependencies and build scripts
 ```
 
 ---
 
-## ⚙️ Installation
+## Development Setup
+
+### Prerequisites
+
+- **Node.js 20+** and **npm**
+- **Rust (stable)** and **Cargo** (on Linux, also `libudev-dev` and `pkg-config`)
+
+### 1. Frontend Development
 
 ```bash
-git clone https://github.com/pashyatidar/tmit-plotter-2025-26.git
-cd tmit-plotter-2025-26
-npm install
+npm install --legacy-peer-deps
 npm run dev
 ```
 
-App will run at:
-👉 http://localhost:3000
+For verification, linting, and production static export:
+
+```bash
+npm run verify:patches
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+> Note: `npm install` runs `scripts/patch-luma.js` via `postinstall` to apply WebGL/MapLibre compatibility guards and sync `public/maplibre-gl-worker.mjs`.
+
+### 2. Rust Daemon Development
+
+Build the frontend static export first (required by `rust-embed` unless `out/` already exists), then run the daemon:
+
+```bash
+npm run build
+cd daemon
+cargo run --bin daemon
+```
+
+### 3. Single-Binary Field Release Build
+
+Builds `out/`, compiles the release `daemon` binary with embedded UI assets, and runs `--version` and `--headless --check`:
+
+```bash
+./scripts/build_release.sh
+```
 
 ---
 
-## 🔌 Hardware Integration
+## Offline Map Tiles
 
-* Connect Arduino device sending telemetry (GPS, sensors)
-* Ensure correct serial/communication setup
-* Use test scripts in `/arduino_test` for debugging
+To cache raster map tiles locally under `public/tiles/` for launch-site operation without internet access:
 
----
-
-## 📈 Usage
-
-1. Start the app
-2. Connect telemetry source
-3. View live position on 3D map
-4. Analyze plotted data
+```bash
+python3 download_tiles.py
+```
 
 ---
 
-## 📦 Additional Tools
+## License
 
-* `download_tiles.py`
-  → Used to cache map tiles for offline usage
-
----
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Submit a pull request
-
----
-
-## 📝 License
-
-This project is licensed under the MIT License.
-
----
-
-## 👨‍💻 Authors
-
-* TMIT Avionics Team
-* Contributors
-
----
-
-## ⚠️ Disclaimer
-
-This project is under active development for avionics testing and research.
-Features and structure may change frequently.
+MIT License. See repository metadata for details.

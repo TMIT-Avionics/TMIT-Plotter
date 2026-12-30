@@ -46,33 +46,39 @@ const ChartCard = React.memo(function ChartCard({ config, data, styles }: ChartC
         ] as uPlot.AlignedData;
     }, [data, config]);
 
-    // Phase 3: Stabilize options by serializing series config into a string key
-    const seriesKey = useMemo(() =>
-        config.series.map(s => `${s.label}-${s.color || s.stroke}-${s.idx}`).join('|'),
+    // Phase 3: Stabilize options by serializing series colors into a string key
+    const seriesColorsKey = useMemo(() =>
+        config.series.map(s => s.color || s.stroke || "#3b82f6").join('|'),
         [config.series]
     );
 
     // 2. Prepare uPlot Options — stable reference prevents uPlot instance destruction
-    const options = useMemo<uPlot.Options>(() => ({
-        width: 300, 
-        height: 150, 
-        series: [
-            {}, 
-            ...config.series.map(s => ({
-                stroke: s.color || s.stroke || "#3b82f6",
-                width: 2,
-                points: { show: false }
-            }))
-        ],
-        axes: [
-            { stroke: safeStyles.axisColor, grid: { stroke: safeStyles.gridColor }, font: "9px monospace", size: 18 }, 
-            { stroke: safeStyles.axisColor, grid: { stroke: safeStyles.gridColor }, font: "9px monospace", size: 40 }
-        ],
-        scales: { x: { time: false, auto: true }, y: { auto: true } },
-        cursor: { show: true }, 
-        legend: { show: false },
-        padding: [25, 10, 10, 0]
-    }), [safeStyles.axisColor, safeStyles.gridColor, seriesKey]);
+    const options = useMemo<uPlot.Options>(() => {
+        const colors = seriesColorsKey ? seriesColorsKey.split('|') : [];
+        return {
+            width: 300,
+            height: 150,
+            series: [
+                {},
+                ...colors.map(stroke => ({
+                    stroke,
+                    width: 2,
+                    points: { show: false }
+                }))
+            ],
+            axes: [
+                { stroke: safeStyles.axisColor, grid: { stroke: safeStyles.gridColor }, font: "9px monospace", size: 18 },
+                { stroke: safeStyles.axisColor, grid: { stroke: safeStyles.gridColor }, font: "9px monospace", size: 54, gap: 4 }
+            ],
+            scales: { x: { time: false, auto: true }, y: { auto: true } },
+            cursor: {
+                show: true,
+                sync: { key: 'flight-cursor' }
+            },
+            legend: { show: false },
+            padding: [24, 12, 10, 8]
+        };
+    }, [safeStyles.axisColor, safeStyles.gridColor, seriesColorsKey]);
 
     return (
         <div 

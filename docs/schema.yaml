@@ -1,0 +1,184 @@
+name: StandardFlightTelemetry
+description: "The primary 5Hz telemetry frame for flight mode tracking (86 bytes total)."
+endianness: little
+packet_size_bytes: 86
+nominal_rate_hz: 5
+fields:
+  - name: timestamp
+    type: u32
+    unit: ms
+    valid_range: "[0, 4294967295]"
+    invalid_action: drop
+    description: "Monotonic elapsed time since boot (ms)"
+
+  - name: bitmask
+    type: u8
+    unit: bitfield
+    valid_range: "[0, 255]"
+    invalid_action: keep
+    description: "Bitmask of sensor power/health status (1=ON, 0=OFF)"
+
+  - name: pressure
+    type: f32
+    unit: Pa
+    valid_range: "[0.0, 120000.0]"
+    invalid_action: zero
+    description: "Barometric ambient air pressure in Pascals"
+
+  - name: temperature
+    type: f32
+    unit: deg_c
+    valid_range: "[-40.0, 85.0]"
+    invalid_action: zero
+    description: "Ambient/board temperature in degrees Celsius"
+
+  - name: imu_accel_x
+    type: f32
+    unit: m_s2
+    valid_range: "[-160.0, 160.0]"
+    description: "Primary IMU accelerometer X"
+
+  - name: imu_accel_y
+    type: f32
+    unit: m_s2
+    valid_range: "[-160.0, 160.0]"
+    description: "Primary IMU accelerometer Y"
+
+  - name: imu_accel_z
+    type: f32
+    unit: m_s2
+    valid_range: "[-160.0, 160.0]"
+    description: "Primary IMU accelerometer Z"
+
+  - name: accel_x
+    type: f32
+    unit: m_s2
+    valid_range: "[-1000.0, 1000.0]"
+    description: "Secondary / High-G accelerometer X"
+
+  - name: accel_y
+    type: f32
+    unit: m_s2
+    valid_range: "[-1000.0, 1000.0]"
+    description: "Secondary / High-G accelerometer Y"
+
+  - name: accel_z
+    type: f32
+    unit: m_s2
+    valid_range: "[-1000.0, 1000.0]"
+    description: "Secondary / High-G accelerometer Z"
+
+  - name: computed_altitude
+    type: f32
+    unit: m
+    reference_frame: MSL
+    valid_range: "[-500.0, 50000.0]"
+    invalid_action: clamp
+    description: "Altitude computed relative to Mean Sea Level (MSL) via EKF"
+
+  - name: gps_lat
+    type: i32
+    unit: deg_scaled_1e7
+    reference_frame: WGS84
+    valid_range: "[-900000000, 900000000]"
+    invalid_action: clamp
+    description: "WGS84 Geodetic latitude scaled by 1e7"
+
+  - name: gps_lon
+    type: i32
+    unit: deg_scaled_1e7
+    reference_frame: WGS84
+    valid_range: "[-1800000000, 1800000000]"
+    invalid_action: clamp
+    description: "WGS84 Geodetic longitude scaled by 1e7"
+
+  - name: gps_fix
+    type: u8
+    unit: count
+    valid_range: "[0, 32]"
+    invalid_action: zero
+    description: "Number of tracked GPS satellites (0 = no fix/sats)"
+
+  - name: vel_x
+    type: f32
+    unit: m_s
+    reference_frame: ENU_East
+    valid_range: "[-2000.0, 2000.0]"
+    description: "Local velocity East (EKF computed)"
+
+  - name: vel_y
+    type: f32
+    unit: m_s
+    reference_frame: ENU_North
+    valid_range: "[-2000.0, 2000.0]"
+    description: "Local velocity North (EKF computed)"
+
+  - name: vel_z
+    type: f32
+    unit: m_s
+    reference_frame: ENU_Up
+    valid_range: "[-2000.0, 2000.0]"
+    description: "Local vertical velocity Up (EKF computed)"
+
+  - name: position_x
+    type: f32
+    unit: m
+    reference_frame: ENU_Pad_Origin_East
+    valid_range: "[-100000.0, 100000.0]"
+    description: "Local position East from pad origin"
+
+  - name: position_y
+    type: f32
+    unit: m
+    reference_frame: ENU_Pad_Origin_North
+    valid_range: "[-100000.0, 100000.0]"
+    description: "Local position North from pad origin"
+
+  - name: position_z
+    type: f32
+    unit: m
+    reference_frame: ENU_Pad_Origin_Up
+    valid_range: "[-500.0, 50000.0]"
+    description: "Local height Up above pad origin (used for Antenna Tracking Map)"
+
+  - name: gyro_x
+    type: f32
+    unit: deg_s
+    valid_range: "[-2000.0, 2000.0]"
+    description: "Body angular rate X in deg/s"
+
+  - name: gyro_y
+    type: f32
+    unit: deg_s
+    valid_range: "[-2000.0, 2000.0]"
+    description: "Body angular rate Y in deg/s"
+
+  - name: gyro_z
+    type: f32
+    unit: deg_s
+    valid_range: "[-2000.0, 2000.0]"
+    description: "Body angular rate Z in deg/s"
+
+wire_framing:
+  sync_bytes: [0xAA, 0x55]
+  framed_packet_size_bytes: 88
+  resync_strategy: sliding_window_prefix_match
+
+derived_fields:
+  - name: time_s
+    type: f64
+    unit: s
+    source_formula: "timestamp / 1000.0"
+    description: "Monotonic elapsed flight time in seconds"
+  - name: lat
+    type: f64
+    unit: deg
+    source_formula: "gps_lat / 10000000.0"
+    reference_frame: WGS84
+    description: "WGS84 decimal latitude for 2D/3D map engines"
+  - name: lon
+    type: f64
+    unit: deg
+    source_formula: "gps_lon / 10000000.0"
+    reference_frame: WGS84
+    description: "WGS84 decimal longitude for 2D/3D map engines"

@@ -23,6 +23,7 @@ export const useCSVPlayer = () => {
     const masterDataRef = useRef<number[][]>([]);
     const rafRef = useRef<number>();
     const lastUpdateRef = useRef<number>(0);
+    const lastEndIdxRef = useRef<number>(-1);
 
     const updatePlotData = useCallback((time: number, mode: PlotMode = plotMode) => {
         if (masterDataRef.current.length === 0) return;
@@ -33,11 +34,25 @@ export const useCSVPlayer = () => {
         }
 
         const timeCol = masterDataRef.current[0];
+        if (!timeCol || timeCol.length === 0) return;
+
+        // Binary search for upper bound index where timeCol[i] <= time: O(log N)
+        let low = 0;
+        let high = timeCol.length - 1;
         let endIdx = 0;
-        for (let i = 0; i < timeCol.length; i++) {
-            if (timeCol[i] > time) break;
-            endIdx = i;
+
+        while (low <= high) {
+            const mid = (low + high) >> 1;
+            if (timeCol[mid] <= time) {
+                endIdx = mid;
+                low = mid + 1;
+            } else {
+                high = mid - 1;
+            }
         }
+
+        if (endIdx === lastEndIdxRef.current) return;
+        lastEndIdxRef.current = endIdx;
 
         const sliced = masterDataRef.current.map(col => col.slice(0, endIdx + 1));
         setPlotData(sliced as uPlot.AlignedData);

@@ -1,10 +1,11 @@
 "use client";
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import DeckGL from '@deck.gl/react';
 import { Map } from 'react-map-gl/maplibre';
-import { ScenegraphLayer } from '@deck.gl/mesh-layers';
 import { PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import WebGL3DRecovery from './WebGL3DRecovery';
+import { isWebGLContextError, releaseWebGLContext } from '../utils/webgl';
 
 interface Props {
     lat: number;
@@ -46,6 +47,23 @@ export default function IntegratedMap({ lat, lon, altitude, trajectory, lat2, lo
 
     const [mapMode, setMapMode] = useState<'online' | 'manipal' | 'spaceport'>('online');
     const [followMode, setFollowMode] = useState(true);
+    const [webglError, setWebglError] = useState<string | null>(null);
+    const [retryKey, setRetryKey] = useState(0);
+    const glRef = useRef<unknown>(null);
+
+    useEffect(() => {
+        return () => {
+            releaseWebGLContext(glRef.current);
+            glRef.current = null;
+        };
+    }, [retryKey]);
+
+    const handleRetryWebGL = useCallback(() => {
+        releaseWebGLContext(glRef.current);
+        glRef.current = null;
+        setWebglError(null);
+        setRetryKey(k => k + 1);
+    }, []);
 
     const isSpaceport = mapMode === 'spaceport';
     const latOffset = isSpaceport ? (32.9904 - 13.345103) : 0;
@@ -113,21 +131,31 @@ export default function IntegratedMap({ lat, lon, altitude, trajectory, lat2, lo
         ? (isDark ? 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json' : 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json')
         : getOfflineStyle(mapMode, isDark);
 
-    // Only include the 3D rocket model when rotation data is provided (Flight mode).
-    // GPS mode doesn't use the model and the asset may not exist, which would cause a 404.
-    const hasRocketModel = rotation !== undefined;
+    const safeAlt = isNaN(altitude) ? 0 : altitude;
+    const hasRocketPosition = displayLat !== 0 || displayLon !== 0;
 
     const layers = [
-        ...(hasRocketModel ? [new ScenegraphLayer({
-            id: 'rocket-model',
-            data: [{ lon: displayLon, lat: displayLat, altitude: (isNaN(altitude) ? 0 : altitude), x: rotation?.x||0, y: rotation?.y||0, z: rotation?.z||0 }],
-            scenegraph: '/siklab.glb', 
-            getPosition: (d: any) => [d.lon, d.lat, d.altitude],
-            getOrientation: (d: any) => [d.x, d.y, d.z],
-            sizeScale: 10, 
-            _lighting: 'pbr',
-            transitions: { getPosition: 200, getOrientation: 200 }
-        })] : []),
+        ...(hasRocketPosition ? [
+            new ScatterplotLayer({
+                id: 'rocket-marker-ring',
+                data: [{ position: [clampLon(displayLon), clampLat(displayLat), safeAlt] }],
+                getPosition: (d: any) => d.position,
+                getFillColor: [249, 115, 22, 100],
+                getLineColor: [255, 255, 255, 255],
+                lineWidthMinPixels: 2,
+                stroked: true,
+                radiusUnits: 'pixels',
+                getRadius: 10,
+            }),
+            new ScatterplotLayer({
+                id: 'rocket-marker-core',
+                data: [{ position: [clampLon(displayLon), clampLat(displayLat), safeAlt] }],
+                getPosition: (d: any) => d.position,
+                getFillColor: [249, 115, 22, 255],
+                radiusUnits: 'pixels',
+                getRadius: 5,
+            }),
+        ] : []),
         
         // --- 🟠 MAIN GNSS (ORANGE) ---
         new PathLayer({
@@ -193,23 +221,48 @@ export default function IntegratedMap({ lat, lon, altitude, trajectory, lat2, lo
                         onChange={(e) => setMapMode(e.target.value as any)}
                         className="px-3 py-1.5 rounded text-[10px] font-bold uppercase border bg-white/80 border-slate-300 text-slate-700 dark:bg-slate-900/80 dark:border-slate-600 dark:text-slate-300 shadow-lg backdrop-blur-md outline-none cursor-pointer text-right w-[110px] truncate transition-colors"
                     >
-                        <option value="online">📡 ONLINE MAP</option>
-                        <option value="manipal">💾 OFFLINE: MANIPAL</option>
-                        <option value="spaceport">💾 OFFLINE: SPACEPORT</option>
+                        <option value="online">ONLINE MAP</option>
+                        <option value="manipal">OFFLINE: MANIPAL</option>
+                        <option value="spaceport">OFFLINE: SPACEPORT</option>
                     </select>
                 </div>
             )}
-            <DeckGL
-                initialViewState={viewState}
-                onViewStateChange={({ viewState }) => {
-                    setViewState(viewState);
-                    if (followMode) setFollowMode(false);
-                }}
-                controller={true}
-                layers={layers}
-            >
-                <Map key={mapMode + (isDark ? 'dark' : 'light')} mapStyle={currentMapStyle as any} />
-            </DeckGL>
+            {webglError ? (
+                <WebGL3DRecovery errorMessage={webglError} onRetry={handleRetryWebGL} />
+            ) : (
+                <DeckGL
+                    key={retryKey}
+                    viewState={viewState}
+                    deviceProps={{ powerPreference: 'default', failIfMajorPerformanceCaveat: false } as any}
+                    onWebGLInitialized={(gl) => {
+                        glRef.current = gl;
+                    }}
+                    onViewStateChange={({ viewState: newVs }) => {
+                        setViewState(newVs);
+                        if (followMode) setFollowMode(false);
+                    }}
+                    controller={true}
+                    layers={layers}
+                    onError={(err) => {
+                        const msg = err?.message || String(err);
+                        console.warn('[DeckGL IntegratedMap Warning]', msg);
+                        if (isWebGLContextError(err)) {
+                            releaseWebGLContext(glRef.current);
+                            glRef.current = null;
+                            setWebglError(msg);
+                        }
+                    }}
+                >
+                    <Map
+                        key={mapMode + (isDark ? 'dark' : 'light')}
+                        mapStyle={currentMapStyle as any}
+                        workerUrl="/maplibre-gl-worker.mjs"
+                        onError={(e) => {
+                            console.warn('[MapLibre IntegratedMap Warning]', e?.error?.message || e);
+                        }}
+                    />
+                </DeckGL>
+            )}
         </div>
     );
 }

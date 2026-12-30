@@ -123,7 +123,7 @@ export const useSerial = (onData: (...args: any[]) => void) => {
         } catch (e) {
             // Silently ignore broken serial lines
         }
-    }, []);
+    }, [appendLog]);
 
     const connect = async (sequence: SequenceItem[] = [], timestampUnit: 'ms' | 's' = 'ms') => {
         sequenceRef.current = sequence;
@@ -208,7 +208,7 @@ export const useSerial = (onData: (...args: any[]) => void) => {
             console.error("Write Error:", err);
             appendLog(`! Error: ${err}`);
         }
-    }, []);
+    }, [appendLog]);
 
     const clearLogs = useCallback(() => {
         setLogs([]);

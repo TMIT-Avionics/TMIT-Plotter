@@ -72,7 +72,7 @@ export default function FlightConfigModal({ isOpen, onClose, onExecute }: Props)
                         className={`w-full text-left p-4 rounded-xl border-2 transition-all ${configMode === 'preset' ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 shadow-md' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-300'}`}
                     >
                         <div className="flex justify-between items-center mb-2">
-                            <span className="font-bold text-slate-800 dark:text-white">🚀 Standard Flight Telemetry</span>
+                            <span className="font-bold text-slate-800 dark:text-white">Standard Flight Telemetry</span>
                             {configMode === 'preset' && <CheckCircle2 size={18} className="text-blue-600 dark:text-blue-400" />}
                         </div>
                         <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -91,12 +91,12 @@ export default function FlightConfigModal({ isOpen, onClose, onExecute }: Props)
                             onClick={() => setConfigMode('custom')}
                             className="w-full text-left p-4 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-300 transition-all flex justify-between items-center"
                         >
-                            <span className="font-bold text-slate-800 dark:text-white">🛠️ Build Custom Configuration</span>
+                            <span className="font-bold text-slate-800 dark:text-white">Build Custom Configuration</span>
                         </button>
                     ) : (
                         <div className="rounded-xl border-2 border-blue-500 bg-white dark:bg-slate-900 shadow-md p-4 space-y-4">
                             <div className="flex justify-between items-center mb-2">
-                                <span className="font-bold text-slate-800 dark:text-white">🛠️ Custom Configuration</span>
+                                <span className="font-bold text-slate-800 dark:text-white">Custom Configuration</span>
                                 <CheckCircle2 size={18} className="text-blue-600 dark:text-blue-400" />
                             </div>
                             
@@ -172,7 +172,7 @@ export default function FlightConfigModal({ isOpen, onClose, onExecute }: Props)
                             <CheckCircle2 size={16} /> START CONNECTION
                         </button>
                     ) : (
-                        <span className="text-[10px] text-slate-400 italic">Select 'IGNORE' to proceed...</span>
+                        <span className="text-[10px] text-slate-400 italic">Select &apos;IGNORE&apos; to proceed...</span>
                     )}
                 </div>
             </div>

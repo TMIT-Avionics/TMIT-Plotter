@@ -113,7 +113,7 @@ export function useGPSSerial() {
         }
     }, []);
 
-    const connect = async (unit: 'ms' | 'us' | 's') => {
+    const connect = async (unit: 'ms' | 'us' | 's', baudRate: number = 9600) => {
         try {
             trajectoryRef.current = [];
             setTrajectory([]);
@@ -122,7 +122,7 @@ export function useGPSSerial() {
             setCurrentPos({ time: 0, lat: 0, lon: 0, sats: 0, rssi: 0, snr: 0, hasFix: false, isLora: false });
 
             const port = await (navigator as any).serial.requestPort();
-            await port.open({ baudRate: 9600 }); 
+            await port.open({ baudRate }); 
             portRef.current = port;
             setIsConnected(true);
 

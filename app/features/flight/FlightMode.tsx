@@ -1,20 +1,24 @@
 "use client";
 import { useState, useEffect, useMemo } from 'react'; 
-import { Activity, Usb, StopCircle, Download, ChevronUp, ChevronDown, CheckCircle2, MapPin } from 'lucide-react';
+import { Activity, Usb, StopCircle, Download, ChevronUp, ChevronDown, CheckCircle2, MapPin, Zap, X, Layout } from 'lucide-react';
 import Header from '../../components/Header';
 import TelemetryStrip from './TelemetryStrip';
 import RocketStatus from '../../components/RocketStatus';
 import ClientOnly from '../../components/ClientOnly';
 import GraphGrid, { GraphConfig } from '../../components/GraphGrid'; 
-import { useFlightData } from '../../hooks/useFlightData';
-import { useSerial, SequenceItem as SerialSequenceItem } from '../../hooks/useSerial';
+import { useTelemetrySource } from '../../sources/SourceContext';
+import { latencyMetrics } from '../../utils/latencyProbe';
 import { useFlightSimulation } from '../../hooks/useFlightSimulation';
-import IntegratedMap from '../../components/IntegratedMap';
+import FlightMapContainer from './components/FlightMapContainer';
 import { SIM_EXTRA_PARAMS, buildConsoleGraphs, PACKET_PRESETS, LAYOUT_PRESETS, DetachedItem } from './flightConstants';
 import FlightConfigModal, { SequenceItem } from './components/FlightConfigModal';
-import TransceiverConsole from './components/TransceiverConsole';
 import { TelemetryParam, CardDef, CARD_DEFS, SoloCard, MultiCard } from './TelemetryStrip';
-import { X, Layout, MessageSquare } from 'lucide-react';
+import {
+    useFlightWorkspaceLayout,
+    WORKSPACE_ACTIVE_TOP,
+    WORKSPACE_DEFAULT_MAP_LEFT,
+    WORKSPACE_IDLE_TOP,
+} from '../../hooks/useFlightWorkspaceLayout';
 
 export type { DetachedItem };
 
@@ -28,36 +32,69 @@ interface Props {
 }
 
 export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange }: Props) {
-    const { plotData, trajectory, currentPacket, addData, resetData, downloadLog } = useFlightData();
-    const { isSimulating, startSimulation, stopSimulation } = useFlightSimulation(addData);
-    const { isConnected, connect, disconnect, sendCommand, logs, clearLogs } = useSerial(addData);
+    const { source, sourceType, setSourceType, status, legacySource, daemonSource } = useTelemetrySource();
+    const isConnected = status.state === 'CONNECTED';
+
+    // Track logs from legacySource
+    const [serialLogs, setSerialLogs] = useState<string[]>(legacySource.logs);
+    useEffect(() => {
+        return legacySource.onLogs((l) => setSerialLogs([...l]));
+    }, [legacySource]);
+
+    // Fast rAF render sync
+    const [, setRenderTick] = useState(0);
+    useEffect(() => {
+        const unsub = source.onRender(() => {
+            setRenderTick(t => (t + 1) % 1000000);
+        });
+        return () => unsub();
+    }, [source]);
+
+    // Simulation hook feeding legacySource
+    const { isSimulating, startSimulation, stopSimulation } = useFlightSimulation(legacySource.addData.bind(legacySource));
+
+    const plotData = source.getAlignedData();
+    const trajectory = source.getTrajectory();
+    const currentPacket = source.latest();
+
+    const resetData = () => source.reset();
+    const downloadLog = (activeTypes?: string[]) => source.downloadLog(activeTypes);
+    const sendCommand = (cmd: string) => legacySource.sendCommand(cmd);
+    const clearLogs = () => legacySource.clearLogs();
+    const logs = serialLogs;
     
     const [mapResetKey, setMapResetKey] = useState(0);
     const [showInfo, setShowInfo] = useState(false);
+    const [showLatencyModal, setShowLatencyModal] = useState(false);
     const [graphPage, setGraphPage] = useState(0);
+    const [sharedHoverTime, setSharedHoverTime] = useState<number | null>(null);
 
 
     const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
     const [isConsoleExpanded, setIsConsoleExpanded] = useState(false);
     const [lockedSequence, setLockedSequence] = useState<SequenceItem[]>([]);
-    const [detachedItems, setDetachedItems] = useState<DetachedItem[]>([]);
     const isActive = isConnected || isSimulating;
     const hasData = plotData && plotData[0] && plotData[0].length > 0;
     const isViewingData = isActive || hasData;
-
-    // Window Management States
-    const [isMapManual, setIsMapManual] = useState(false);
-    const [mapGeometry, setMapGeometry] = useState({ x: 336, y: 120, width: 800, height: 600 });
-    const [resizingNode, setResizingNode] = useState<{ id: string, type: string, startX: number, startY: number, startW: number, startH: number } | null>(null);
-    const [draggingNode, setDraggingNode] = useState<{ id: string, type: string, startX: number, startY: number, startLeft: number, startTop: number } | null>(null);
 
     const bitmaskStr = useMemo(() => {
         if (currentPacket?.bitmask === undefined) return null;
         return String(currentPacket.bitmask).padStart(4, '0');
     }, [currentPacket?.bitmask]);
 
-    // Derive active parameter types from locked sequence
+    // Derive active parameter types from locked sequence or daemon defaults
     const activeParamTypes = useMemo(() => {
+        if (sourceType === 'daemon') {
+            return [
+                'ALTITUDE', 'VELOCITY', 'ACCEL_Z',
+                'GYRO_X', 'GYRO_Y', 'GYRO_Z',
+                'PRESSURE', 'TEMPERATURE',
+                'GPS_ALT', 'ACCEL_X', 'ACCEL_Y',
+                'GPS_LAT', 'GPS_LON',
+                'IMU_ACCEL_X', 'IMU_ACCEL_Y', 'IMU_ACCEL_Z',
+                'COMPUTED_ALT'
+            ];
+        }
         const types = lockedSequence
             .map(s => String(s.type))
             .filter(t => t && t !== 'IGNORE' && t !== '');
@@ -66,7 +103,25 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
             types.push('COMPUTED_ALT');
         }
         return types;
-    }, [lockedSequence]);
+    }, [lockedSequence, sourceType]);
+
+    // Workspace Window & Panel Layout Management
+    const {
+        detachedItems,
+        setDetachedItems,
+        isMapManual,
+        setIsMapManual,
+        mapGeometry,
+        setMapGeometry,
+        resizingNode,
+        setResizingNode,
+        setDraggingNode,
+        resetLayout,
+        applyPreset,
+        handleWorkspacePointerMove,
+        clearPointerInteractions,
+        handleWorkspaceDrop,
+    } = useFlightWorkspaceLayout(isActive, isViewingData, activeParamTypes.length);
 
     // Build console graphs dynamically from active params
     const consoleGraphs = useMemo(() => {
@@ -95,17 +150,18 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
     }, [attachedGraphs, graphPage]);
 
     // THE FAIL-SAFE: Pad missing telemetry parameters so uPlot never crashes
-    const safePlotData = useMemo(() => {
+    // Computed directly per render tick because DaemonSource/LegacySerialSource mutate plotData in place.
+    const safePlotData = (() => {
         if (!plotData || !plotData[0]) return plotData;
         const paddedData = [...plotData];
         const timeLength = plotData[0].length;
-        for (let i = 0; i <= 28; i++) {
+        for (let i = 0; i <= 32; i++) {
             if (!paddedData[i] || paddedData[i].length !== timeLength) {
                 paddedData[i] = Array(timeLength).fill(0);
             }
         }
         return paddedData;
-    }, [plotData]);
+    })();
 
 
 
@@ -114,22 +170,18 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
         setIsConfigModalOpen(false);
         resetData(); 
         setMapResetKey(k => k+1); 
-
-        setDetachedItems([]);
-        setIsMapManual(false);
+        resetLayout();
         
         setLockedSequence(finalSequence);
 
-        await connect(finalSequence, finalUnit); 
+        await legacySource.connect(finalSequence, finalUnit); 
 
     };
 
     const executeSimulation = () => {
         resetData(); 
         setMapResetKey(k => k+1); 
-        
-        setDetachedItems([]); 
-        setIsMapManual(false); 
+        resetLayout();
 
         const simSeq = PACKET_PRESETS[1].sequence.filter(s => s.type !== 'IGNORE' && s.type !== '');
         setLockedSequence(simSeq as SequenceItem[]);
@@ -138,83 +190,128 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
 
     const getRotation = () => { return { x: currentPacket?.tilt_angle || 0, y: 0, z: 0 }; };
 
-    // ─── DYNAMIC RESIZE SCALING ──────────────────────────────────
-    const [lastWorkspaceSize, setLastWorkspaceSize] = useState<{width: number, height: number} | null>(null);
-
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        
-        const getWorkspaceSize = () => {
-            const bounds = document.getElementById('workspace-bounds');
-            if (bounds) {
-                return { width: bounds.clientWidth, height: bounds.clientHeight };
-            }
-            // Fallback if DOM isn't ready
-            return { width: window.innerWidth - 320, height: window.innerHeight - 72 };
-        };
-
-        setLastWorkspaceSize(getWorkspaceSize());
-
-        const handleResize = () => {
-            setLastWorkspaceSize(prev => {
-                const newSize = getWorkspaceSize();
-                if (!prev) return newSize;
-                
-                // If dimensions didn't change, do nothing
-                if (newSize.width === prev.width && newSize.height === prev.height) return prev;
-
-                // The workspace width is already without the left pane.
-                const baseW = prev.width;
-                const baseH = prev.height;
-                const newW = newSize.width;
-                const newH = newSize.height;
-
-                if (baseW <= 0 || baseH <= 0 || newW <= 0 || newH <= 0) return newSize;
-
-                const scaleX = newW / baseW;
-                const scaleY = newH / baseH;
-
-                // Scale Map Geometry
-                setMapGeometry(geom => ({
-                    ...geom,
-                    x: 320 + (geom.x - 320) * scaleX,
-                    y: 120 + (geom.y - 120) * scaleY,
-                    width: geom.width * scaleX,
-                    height: Math.max(200, geom.height * scaleY)
-                }));
-
-                // Scale Detached Items (proportional extending)
-                setDetachedItems(items => items.map(item => ({
-                    ...item,
-                    x: 320 + (item.x - 320) * scaleX,
-                    y: 120 + (item.y - 120) * scaleY,
-                    width: Math.max(200, (item.width || 320) * scaleX),
-                    height: Math.max(100, (item.height || 180) * scaleY)
-                })));
-
-                return newSize;
-            });
-        };
-
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
-
     // ─── HEADER ACTIONS ──────────────────────────────────────────
     const HeaderActions = (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+            {/* SOURCE SWITCHER */}
+            <div className="flex items-center bg-slate-200 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-300 dark:border-slate-700 text-[10px] font-bold">
+                <button
+                    onClick={() => setSourceType('legacy_serial')}
+                    className={`px-2.5 py-1 rounded-lg transition-all ${
+                        sourceType === 'legacy_serial'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                    title="Use browser Web Serial API"
+                >
+                    SERIAL
+                </button>
+                <button
+                    onClick={() => setSourceType('daemon')}
+                    className={`px-2.5 py-1 rounded-lg transition-all ${
+                        sourceType === 'daemon'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                    title="Use Rust daemon live stream (?source=daemon)"
+                >
+                    DAEMON (WS)
+                </button>
+            </div>
+
+            {/* GAP INDICATOR PILL */}
+            {sourceType === 'daemon' && (
+                <div 
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] font-mono font-bold border transition-all ${
+                        status.gapDetected || status.missedPackets > 0
+                            ? 'bg-amber-500/20 text-amber-500 border-amber-500/40 animate-pulse shadow-sm'
+                            : 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+                    }`}
+                    title={status.missedPackets > 0 ? `${status.missedPackets} packets missed` : 'No sequence gaps detected'}
+                >
+                    <span className={`w-1.5 h-1.5 rounded-full ${
+                        status.gapDetected || status.missedPackets > 0 ? 'bg-amber-500 animate-ping' : 'bg-emerald-500'
+                    }`} />
+                    <span>{status.missedPackets > 0 ? `GAP: ${status.missedPackets}` : 'GAPS: 0'}</span>
+                </div>
+            )}
+
+            {/* PARSE-TO-DRAW LATENCY PROBE BADGE & DEBUG PANEL */}
+            <div className="relative">
+                <button 
+                    onClick={() => setShowLatencyModal(!showLatencyModal)}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-[10px] font-mono font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shadow-sm"
+                    title="Parse-to-Draw Latency Probe (< 5ms budget)"
+                >
+                    <Zap size={12} className="text-amber-500" />
+                    <span className="tabular-nums">{status.latencyMs !== undefined ? `${status.latencyMs.toFixed(1)}ms` : '--'}</span>
+                </button>
+
+                {showLatencyModal && (
+                    <div className="absolute top-10 right-0 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl rounded-xl p-3.5 z-50 text-left">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800 mb-2.5">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                                Latency Probe
+                            </span>
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold font-mono">
+                                &lt; 5ms Budget
+                            </span>
+                        </div>
+                        <div className="space-y-1.5 font-mono text-xs">
+                            <div className="flex justify-between items-center">
+                                <span className="text-slate-500 text-[11px]">p50:</span>
+                                <span className="font-bold text-slate-800 dark:text-slate-200">{latencyMetrics.getStats().p50} ms</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-slate-500 text-[11px]">p95:</span>
+                                <span className="font-bold text-emerald-500">{latencyMetrics.getStats().p95} ms</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-slate-500 text-[11px]">p99:</span>
+                                <span className="font-bold text-slate-800 dark:text-slate-200">{latencyMetrics.getStats().p99} ms</span>
+                            </div>
+                            <div className="flex justify-between items-center pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px]">
+                                <span className="text-slate-500">Samples:</span>
+                                <span className="text-slate-600 dark:text-slate-400 font-bold">{latencyMetrics.getStats().count}</span>
+                            </div>
+                        </div>
+                        <button
+                            onClick={() => latencyMetrics.reset()}
+                            className="mt-2.5 w-full py-1 text-[9px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded transition-colors"
+                        >
+                            Reset Probe
+                        </button>
+                    </div>
+                )}
+            </div>
+
+            {/* CONNECT / STOP BUTTON */}
             {!isSimulating && (
                 !isConnected ? (
-                    <button onClick={() => { setIsConfigModalOpen(true); }} className="flex items-center gap-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all shadow-sm">
+                    <button 
+                        onClick={() => {
+                            if (sourceType === 'daemon') {
+                                daemonSource.connect();
+                            } else {
+                                setIsConfigModalOpen(true);
+                            }
+                        }} 
+                        className="flex items-center gap-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all shadow-sm"
+                    >
                         <Usb size={14} /> CONNECT
                     </button>
                 ) : (
-                    <button onClick={() => { disconnect(); }} className="flex items-center gap-2 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white font-bold rounded-xl text-xs transition-all shadow-sm">
+                    <button 
+                        onClick={() => {
+                            source.disconnect();
+                        }} 
+                        className="flex items-center gap-2 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white font-bold rounded-xl text-xs transition-all shadow-sm"
+                    >
                         <StopCircle size={14} /> STOP
                     </button>
                 )
             )}
-            {!isConnected && (
+            {!isConnected && sourceType === 'legacy_serial' && (
                 <button onClick={() => {
                     if (isSimulating) {
                         stopSimulation();
@@ -267,45 +364,7 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                         <select
                             className="appearance-none flex items-center gap-2 pl-8 pr-4 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 transition-colors shadow-sm cursor-pointer outline-none hover:bg-slate-50 dark:hover:bg-slate-800"
                             value=""
-                            onChange={(e) => {
-                                const preset = LAYOUT_PRESETS.find(p => p.id === e.target.value);
-                                if (preset) {
-                                    const bounds = document.getElementById('workspace-bounds');
-                                    const attachedGraphsCount = (activeParamTypes?.length || 0) - preset.items.filter(i => i.type === 'graph').length;
-                                    const hasRightPane = isViewingData && attachedGraphsCount > 0;
-                                    const rightPaneOffset = hasRightPane ? 320 : 0;
-                                    
-                                    const currentW = (bounds ? bounds.clientWidth : (window.innerWidth - 320)) - rightPaneOffset;
-                                    const currentH = bounds ? bounds.clientHeight : (window.innerHeight - 72);
-
-                                    // Use a fixed design workspace size (based on the largest preset 'data_focused')
-                                    // This ensures sparse layouts aren't artificially assigned a tiny base width and stretched to comical proportions.
-                                    const BASE_WORKSPACE_W = 1476;
-                                    const BASE_WORKSPACE_H = 895;
-
-                                    // No strict 1.0 cap needed. They will now both stretch organically and equally.
-                                    const scaleX = Math.max(0.1, currentW / BASE_WORKSPACE_W);
-                                    const scaleY = Math.max(0.1, currentH / BASE_WORKSPACE_H);
-
-                                    setDetachedItems(preset.items.map(item => ({
-                                        ...item,
-                                        x: 320 + (item.x - 320) * scaleX,
-                                        y: 120 + (item.y - 120) * scaleY,
-                                        width: Math.max(200, (item.width || 320) * scaleX),
-                                        height: Math.max(100, (item.height || 180) * scaleY)
-                                    })));
-                                    
-                                    setIsMapManual(preset.mapManual);
-                                    
-                                    setMapGeometry({
-                                        ...preset.mapGeometry,
-                                        x: 320 + (preset.mapGeometry.x - 320) * scaleX,
-                                        y: 120 + (preset.mapGeometry.y - 120) * scaleY,
-                                        width: preset.mapGeometry.width * scaleX,
-                                        height: Math.max(200, preset.mapGeometry.height * scaleY)
-                                    });
-                                }
-                            }}
+                            onChange={(e) => applyPreset(e.target.value)}
                         >
                             <option value="" disabled hidden>Presets</option>
                             {LAYOUT_PRESETS.map(preset => (
@@ -342,99 +401,14 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
             <div 
                 className="relative flex-1 flex min-h-0"
                 id="workspace-bounds"
-                onPointerMove={(e) => {
-                    if (resizingNode) {
-                        e.preventDefault(); 
-                        const dx = e.clientX - resizingNode.startX;
-                        const dy = e.clientY - resizingNode.startY;
-                        
-                        if (resizingNode.type === 'map') {
-                            setMapGeometry(prev => ({ 
-                                ...prev, 
-                                width: Math.max(300, resizingNode.startW + dx), 
-                                height: Math.max(200, resizingNode.startH + dy) 
-                            }));
-                            setIsMapManual(true);
-                        } else {
-                            setDetachedItems(prev => prev.map(i => i.id === resizingNode.id && i.type === resizingNode.type ? { 
-                                ...i, 
-                                width: Math.max(200, resizingNode.startW + dx), 
-                                height: Math.max(100, resizingNode.startH + dy) 
-                            } : i));
-                        }
-                    } else if (draggingNode) {
-                        e.preventDefault();
-                        const dx = e.clientX - draggingNode.startX;
-                        const dy = e.clientY - draggingNode.startY;
-                        
-                        if (draggingNode.type === 'map') {
-                            const minY = isActive ? 120 : 16;
-                            setMapGeometry(prev => ({
-                                ...prev,
-                                x: draggingNode.startLeft + dx,
-                                y: Math.max(minY, draggingNode.startTop + dy)
-                            }));
-                        }
-                    }
-                }}
-                onPointerUp={() => {
-                    if (resizingNode) setResizingNode(null);
-                    if (draggingNode) setDraggingNode(null);
-                }}
-                onPointerLeave={() => {
-                    if (resizingNode) setResizingNode(null);
-                    if (draggingNode) setDraggingNode(null);
-                }}
+                onPointerMove={handleWorkspacePointerMove}
+                onPointerUp={clearPointerInteractions}
+                onPointerLeave={clearPointerInteractions}
                 onDragOver={(e) => {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
                 }}
-                onDrop={(e) => {
-                    e.preventDefault();
-
-                    const rawData = e.dataTransfer.getData('text/plain');
-                    if (!rawData) return;
-                    
-                    try {
-                        const data = JSON.parse(rawData);
-                        const boundingBox = e.currentTarget.getBoundingClientRect();
-                        
-                        let localX = e.clientX - boundingBox.left;
-                        let localY = e.clientY - boundingBox.top;
-                        
-                        const offsetXStr = e.dataTransfer.getData('offset-x');
-                        const offsetYStr = e.dataTransfer.getData('offset-y');
-                        const offsetX = offsetXStr ? parseInt(offsetXStr) : 0;
-                        const offsetY = offsetYStr ? parseInt(offsetYStr) : 0;
-
-                        const finalX = localX - offsetX;
-                        const finalY = localY - offsetY;
-                        
-                        if (data.type === 'map') {
-                            setIsMapManual(true);
-                            setMapGeometry(prev => ({ ...prev, x: finalX, y: finalY }));
-                            return;
-                        }
-                        
-                        setDetachedItems(prev => {
-                            const existing = prev.find(i => i.id === data.id && i.type === data.type);
-                            if (existing) {
-                                return prev.map(i => (i.id === data.id && i.type === data.type) ? { ...i, x: finalX, y: finalY } : i);
-                            }
-                            
-                            return [...prev, {
-                                id: data.id,
-                                type: data.type,
-                                x: finalX,
-                                y: finalY,
-                                width: data.width,
-                                height: data.height
-                            }];
-                        });
-                    } catch (err) {
-                        console.error('Drop error', err);
-                    }
-                }}
+                onDrop={handleWorkspaceDrop}
             >
                 
                 {/* TELEMETRY STRIP (left pane) */}
@@ -470,12 +444,12 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                             <div className="flex items-end justify-center px-1 pt-4 gap-1.5">
                                 <div className="flex flex-col items-end">
                                     <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider leading-none mb-1">LAT</span>
-                                    <span className="text-xl font-mono font-black tracking-tight text-white leading-none">{currentPacket?.lat !== undefined ? currentPacket.lat.toFixed(5) : '---.-----'}</span>
+                                    <span className="text-xl font-mono font-black tabular-nums tracking-tight text-white leading-none">{currentPacket?.lat !== undefined ? currentPacket.lat.toFixed(5) : '---.-----'}</span>
                                 </div>
                                 <span className="text-slate-500 font-bold text-xl leading-none pb-0.5">,</span>
                                 <div className="flex flex-col items-start">
                                     <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider leading-none mb-1">LON</span>
-                                    <span className="text-xl font-mono font-black tracking-tight text-white leading-none">{currentPacket?.lon !== undefined ? currentPacket.lon.toFixed(5) : '---.-----'}</span>
+                                    <span className="text-xl font-mono font-black tabular-nums tracking-tight text-white leading-none">{currentPacket?.lon !== undefined ? currentPacket.lon.toFixed(5) : '---.-----'}</span>
                                 </div>
                             </div>
                         </div>
@@ -551,9 +525,9 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                         transition: resizingNode?.type === 'map' || isMapManual ? 'none' : 'all 0.5s cubic-bezier(0.16,1,0.3,1)'
                      }}
                 >
-                    {/* PERMANENT DRAG HANDLE FOR MAP */}
+                    {/* CENTERED DRAG HANDLE FOR MAP */}
                     <div 
-                        className="absolute top-0 left-0 right-0 h-8 bg-slate-900/90 backdrop-blur z-50 cursor-grab active:cursor-grabbing border-b border-white/10 flex items-center justify-center transition-colors hover:bg-slate-800/90"
+                        className="absolute top-1.5 left-1/2 -translate-x-1/2 h-4 w-28 bg-slate-200/90 dark:bg-slate-800/90 hover:bg-slate-300 dark:hover:bg-slate-700 rounded-full backdrop-blur-md z-40 cursor-grab active:cursor-grabbing border border-slate-300/80 dark:border-white/10 flex items-center justify-center transition-all shadow-sm group"
                         onPointerDown={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -562,8 +536,8 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                             let startY = mapGeometry.y;
 
                             if (!isMapManual) {
-                                startX = 336;
-                                startY = isActive ? 120 : 16;
+                                startX = WORKSPACE_DEFAULT_MAP_LEFT;
+                                startY = isActive ? WORKSPACE_ACTIVE_TOP : WORKSPACE_IDLE_TOP;
                                 const rect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
                                 setMapGeometry({ x: startX, y: startY, width: rect.width, height: rect.height });
                                 setIsMapManual(true);
@@ -575,13 +549,10 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                                 startLeft: startX, startTop: startY 
                             });
                         }}
+                        title="Drag to reposition panel"
                     >
                         {/* Drag Handle Grip Icon */}
-                        <div className="flex gap-1 opacity-50 pointer-events-none">
-                            <span className="w-1 h-1 rounded-full bg-slate-400"></span>
-                            <span className="w-1 h-1 rounded-full bg-slate-400"></span>
-                            <span className="w-1 h-1 rounded-full bg-slate-400"></span>
-                        </div>
+                        <div className="w-8 h-1 rounded-full bg-slate-400/80 dark:bg-slate-500/80 group-hover:bg-slate-600 dark:group-hover:bg-slate-300 transition-colors pointer-events-none" />
                     </div>
 
                     {/* RESIZE HANDLE */}
@@ -592,8 +563,8 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                             e.stopPropagation();
                             const rect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
                             if (!isMapManual) {
-                                const startX = 336;
-                                const startY = isActive ? 120 : 16;
+                                const startX = WORKSPACE_DEFAULT_MAP_LEFT;
+                                const startY = isActive ? WORKSPACE_ACTIVE_TOP : WORKSPACE_IDLE_TOP;
                                 setMapGeometry({ x: startX, y: startY, width: rect.width, height: rect.height });
                             }
                             setResizingNode({ id: 'main-map', type: 'map', startX: e.clientX, startY: e.clientY, startW: rect.width, startH: rect.height });
@@ -605,7 +576,15 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                     </div>
 
                     <ClientOnly>
-                        <IntegratedMap lat={currentPacket?.lat || 0} lon={currentPacket?.lon || 0} altitude={currentPacket?.altitude || 0} trajectory={trajectory} rotation={getRotation()} isDark={isDark} />
+                        <FlightMapContainer
+                            key={mapResetKey}
+                            source={source}
+                            currentPacket={currentPacket}
+                            trajectory={trajectory}
+                            isDark={isDark}
+                            sharedHoverTime={sharedHoverTime}
+                            onSharedHoverTime={setSharedHoverTime}
+                        />
                     </ClientOnly>
 
                     {!isViewingData && (
@@ -724,6 +703,8 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                                             customConfigs={[graphDef]} 
                                             mapResetKey={mapResetKey}
                                             forceVertical={false}
+                                            source={source}
+                                            sharedHoverTime={sharedHoverTime}
                                         />
                                     </div>
                                     {closeBtn}
@@ -746,6 +727,8 @@ export default function FlightMode({ isDark, toggleTheme, activeTab, onTabChange
                                 mapResetKey={mapResetKey} 
                                 forceVertical={true} 
                                 isDetachable={true}
+                                source={source}
+                                sharedHoverTime={sharedHoverTime}
                             />
                         </div>
                         

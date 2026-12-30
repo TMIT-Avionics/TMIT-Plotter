@@ -4,7 +4,9 @@ import UPlotChart from './UPlotChart';
 import uPlot from 'uplot';
 import dynamic from 'next/dynamic';
 
-const GPSMap = dynamic(() => import('../features/flight/GPSMap'), { ssr: false }); 
+const IntegratedMap = dynamic(() => import('./IntegratedMap'), { ssr: false });
+
+import { TelemetrySource } from '../sources/TelemetrySource';
 
 export interface GraphConfig {
     id: string;
@@ -28,6 +30,8 @@ interface Props {
     fullData?: uPlot.AlignedData | null;
     forceVertical?: boolean;
     isDetachable?: boolean;
+    source?: TelemetrySource;
+    sharedHoverTime?: number | null;
 }
 
 // --- SUB-COMPONENT 1: MAP CARD ---
@@ -36,14 +40,14 @@ const MapCard = React.memo(({
     config, 
     data, 
     fullData, 
-    mapResetKey, 
+    isDark,
     styles,
     isDetachable
 }: { 
     config: GraphConfig, 
     data: uPlot.AlignedData, 
     fullData?: uPlot.AlignedData | null,
-    mapResetKey?: number,
+    isDark?: boolean,
     styles: any,
     isDetachable?: boolean
 }) => {
@@ -61,14 +65,14 @@ const MapCard = React.memo(({
     const latArrFull = (sourceData[latIdx] as number[]) || [];
     const lonArrFull = (sourceData[lonIdx] as number[]) || [];
 
-    const trajectory: [number, number][] = latArrFull
+    const trajectory: [number, number, number][] = latArrFull
         .map((lat, i) => {
             const lon = lonArrFull[i];
             if (typeof lat !== 'number' || typeof lon !== 'number') return null;
             if (lat === 0 && lon === 0) return null;
-            return [lat, lon] as [number, number];
+            return [lat, lon, 0] as [number, number, number];
         })
-        .filter((p): p is [number, number] => p !== null);
+        .filter((p): p is [number, number, number] => p !== null);
 
     const onDragStart = (e: React.DragEvent) => {
         if (!isDetachable) return;
@@ -111,11 +115,12 @@ const MapCard = React.memo(({
                 </h3>
             </div>
             <div className={`${isDetachable ? 'pointer-events-none group-active:pointer-events-none' : ''} w-full h-full`}>
-                <GPSMap lat={curLat} lon={curLon} trajectory={trajectory} key={mapResetKey} />
+                <IntegratedMap lat={curLat} lon={curLon} altitude={0} trajectory={trajectory} isDark={isDark} />
             </div>
         </div>
     );
 });
+MapCard.displayName = 'MapCard';
 
 // --- SUB-COMPONENT 2: CHART CARD ---
 // Handles only Chart rendering. Hooks are safe here because they run every time.
@@ -123,12 +128,16 @@ const ChartCard = React.memo(({
     config, 
     data, 
     styles,
-    isDetachable
+    isDetachable,
+    source,
+    sharedHoverTime,
 }: { 
     config: GraphConfig, 
     data: uPlot.AlignedData, 
     styles: any,
-    isDetachable?: boolean
+    isDetachable?: boolean,
+    source?: TelemetrySource,
+    sharedHoverTime?: number | null,
 }) => {
     // 1. Prepare Data (Safe useMemo)
     const chartData = useMemo(() => [ 
@@ -139,33 +148,48 @@ const ChartCard = React.memo(({
         })
     ] as uPlot.AlignedData, [data, config]);
 
-    // Phase 3: Stabilize options by serializing series config into a string key
-    const seriesKey = useMemo(() =>
-        config.series.map(s => `${s.label}-${s.color || s.stroke}-${s.idx}`).join('|'),
+    // Channel indices for TelemetrySource rAF live updates (0 = Time)
+    const channelIndices = useMemo(() => [
+        0,
+        ...config.series.map((s, i) => {
+            const dataIndex = config.dataIdx ? config.dataIdx[i] : s.idx;
+            return dataIndex ?? 0;
+        })
+    ], [config]);
+
+    // Phase 3: Stabilize options by serializing series colors into a string key
+    const seriesColorsKey = useMemo(() =>
+        config.series.map(s => s.color || s.stroke || "#3b82f6").join('|'),
         [config.series]
     );
 
     // 2. Prepare Options (Safe useMemo) — stable reference prevents uPlot instance destruction
-    const options = useMemo<uPlot.Options>(() => ({
-        width: 300, 
-        height: 150, 
-        series: [
-            {}, 
-            ...config.series.map(s => ({
-                stroke: s.color || s.stroke || "#3b82f6",
-                width: 2,
-                points: { show: false }
-            }))
-        ],
-        axes: [
-            { stroke: styles.axisColor, grid: { stroke: styles.gridColor }, font: "9px monospace", size: 18 }, 
-            { stroke: styles.axisColor, grid: { stroke: styles.gridColor }, font: "9px monospace", size: 40 }
-        ],
-        scales: { x: { time: false, auto: true }, y: { auto: true } },
-        cursor: { show: true }, 
-        legend: { show: false },
-        padding: [25, 10, 10, 0]
-    }), [styles.axisColor, styles.gridColor, seriesKey]);
+    const options = useMemo<uPlot.Options>(() => {
+        const colors = seriesColorsKey ? seriesColorsKey.split('|') : [];
+        return {
+            width: 300,
+            height: 150,
+            series: [
+                {},
+                ...colors.map(stroke => ({
+                    stroke,
+                    width: 2,
+                    points: { show: false }
+                }))
+            ],
+            axes: [
+                { stroke: styles.axisColor, grid: { stroke: styles.gridColor }, font: "9px monospace", size: 18 },
+                { stroke: styles.axisColor, grid: { stroke: styles.gridColor }, font: "9px monospace", size: 54, gap: 4 }
+            ],
+            scales: { x: { time: false, auto: true }, y: { auto: true } },
+            cursor: {
+                show: true,
+                sync: { key: 'flight-cursor' }
+            },
+            legend: { show: false },
+            padding: [24, 12, 10, 8]
+        };
+    }, [styles.axisColor, styles.gridColor, seriesColorsKey]);
 
     const onDragStart = (e: React.DragEvent) => {
         if (!isDetachable) return;
@@ -227,14 +251,21 @@ const ChartCard = React.memo(({
             </div>
             
             <div className="flex-1 w-full flex items-center justify-center pb-1">
-                <UPlotChart data={chartData} options={options} />
+                <UPlotChart 
+                    data={chartData} 
+                    options={options} 
+                    source={source} 
+                    channelIndices={channelIndices}
+                    sharedHoverTime={sharedHoverTime} 
+                />
             </div>
         </div>
     );
 });
+ChartCard.displayName = 'ChartCard';
 
 // --- MAIN COMPONENT ---
-export default function GraphGrid({ data, fullData, isDark, customConfigs, mapResetKey, forceVertical, isDetachable }: Props) {
+export default function GraphGrid({ data, fullData, isDark, customConfigs, mapResetKey, forceVertical, isDetachable, source, sharedHoverTime }: Props) {
     if (!data) return <div className="w-full h-full flex items-center justify-center text-slate-500">INITIALIZING...</div>;
 
     const styles = {
@@ -266,11 +297,19 @@ export default function GraphGrid({ data, fullData, isDark, customConfigs, mapRe
             ]
         },
         { 
-            id: "environment", 
-            title: "ATMOSPHERE", 
+            id: "pressure", 
+            title: "PRESSURE", 
             type: 'chart',
             series: [
                 { label: "PRESS", idx: 14, color: "#f59e0b", unit: "Pa" }
+            ]
+        },
+        { 
+            id: "temperature", 
+            title: "TEMPERATURE", 
+            type: 'chart',
+            series: [
+                { label: "TEMP", idx: 15, color: "#a855f7", unit: "°C" }
             ]
         },
     ];
@@ -315,10 +354,11 @@ export default function GraphGrid({ data, fullData, isDark, customConfigs, mapRe
                 <React.Fragment key={g.id}>
                     {g.type === 'map' ? (
                         <MapCard 
+                            key={mapResetKey}
                             config={g}
                             data={data}
                             fullData={fullData}
-                            mapResetKey={mapResetKey}
+                            isDark={isDark}
                             styles={styles}
                         />
                     ) : (
@@ -327,6 +367,8 @@ export default function GraphGrid({ data, fullData, isDark, customConfigs, mapRe
                             data={data}
                             styles={styles}
                             isDetachable={isDetachable}
+                            source={source}
+                            sharedHoverTime={sharedHoverTime}
                         />
                     )}
                 </React.Fragment>

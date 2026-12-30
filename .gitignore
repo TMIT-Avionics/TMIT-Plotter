@@ -30,3 +30,14 @@ yarn-error.log*
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Daemon session files, runtime databases, logs, and build artifacts
+data/sessions/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+sessions/
+logs/
+scratch/
+daemon/target/
+*.tsbuildinfo

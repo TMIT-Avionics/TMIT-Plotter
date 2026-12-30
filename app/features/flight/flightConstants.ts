@@ -26,14 +26,14 @@ export const AVAILABLE_PARAMETERS = [
     { id: 'PRESSURE', label: 'Pressure' },
     { id: 'STATE', label: 'Flight State' },
     { id: 'BITMASK', label: 'Sensor Health Bitmask' },
-    { id: 'IGNORE', label: '🔚 END OF PACKET (IGNORE REST)' },
+    { id: 'IGNORE', label: 'END OF PACKET (IGNORE REST)' },
 ];
 
 export const PACKET_PRESETS = [
-    { id: 'custom', name: '🛠️ Custom Configuration', unit: 'ms', sequence: [{ type: '', unit: '' }] },
+    { id: 'custom', name: 'Custom Configuration', unit: 'ms', sequence: [{ type: '', unit: '' }] },
     {
         id: 'standard_flight',
-        name: '🚀 Standard Flight Telemetry',
+        name: 'Standard Flight Telemetry',
         unit: 'ms',
         sequence: [
             { type: 'BITMASK', unit: '' },
@@ -67,8 +67,8 @@ export const GRAPH_REGISTRY: Record<string, {
     MAG_X: { group: 'Magnetometer', title: 'MAGNETOMETER', label: 'MX', unit: 'µT', color: '#d97706', plotIdx: 11 },
     MAG_Y: { group: 'Magnetometer', title: 'MAGNETOMETER', label: 'MY', unit: 'µT', color: '#b45309', plotIdx: 12 },
     MAG_Z: { group: 'Magnetometer', title: 'MAGNETOMETER', label: 'MZ', unit: 'µT', color: '#92400e', plotIdx: 13 },
-    PRESSURE: { group: 'Environment', title: 'ENVIRONMENT', label: 'PRESS', unit: 'Pa', color: '#f59e0b', plotIdx: 14 },
-    TEMPERATURE: { group: 'Environment', title: 'ENVIRONMENT', label: 'TEMP', unit: '°C', color: '#a855f7', plotIdx: 15 },
+    PRESSURE: { group: 'Pressure', title: 'PRESSURE', label: 'PRESS', unit: 'Pa', color: '#f59e0b', plotIdx: 14 },
+    TEMPERATURE: { group: 'Temperature', title: 'TEMPERATURE', label: 'TEMP', unit: '°C', color: '#a855f7', plotIdx: 15 },
     POS_X: { group: 'Position', title: 'POSITION', label: 'X', unit: 'm', color: '#ec4899', plotIdx: 24 },
     POS_Y: { group: 'Position', title: 'POSITION', label: 'Y', unit: 'm', color: '#f472b6', plotIdx: 25 },
     POS_Z: { group: 'Position', title: 'POSITION', label: 'Z', unit: 'm', color: '#db2777', plotIdx: 26 },

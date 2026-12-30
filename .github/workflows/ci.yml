@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend Checks & Static Export
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (v20)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Verify Dependency Patches & Worker Sync
+        run: npm run verify:patches
+
+      - name: TypeScript Typecheck
+        run: npm run typecheck
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Run Fixture & Parser Tests
+        run: npm test
+
+      - name: Cache Next.js Build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'next.config.mjs', 'tailwind.config.ts') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
+
+      - name: Build Next.js Static Export
+        run: npm run build
+
+      - name: Verify Exported Assets
+        run: |
+          test -f out/index.html || { echo "out/index.html missing"; exit 1; }
+          test -f public/maplibre-gl-worker.mjs || { echo "public/maplibre-gl-worker.mjs missing"; exit 1; }
+
+      - name: Upload Static Export Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: out/
+          retention-days: 1
+
+  daemon:
+    name: Rust Daemon Tests & Smoke Check
+    needs: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Static Export Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: out
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust Dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+
+      - name: Install Linux Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev pkg-config
+
+      - name: Run Clippy Static Analysis
+        working-directory: daemon
+        run: cargo clippy --all-targets
+
+      - name: Run Rust Unit & Integration Tests
+        working-directory: daemon
+        run: cargo test
+
+      - name: Build Debug Daemon Binary
+        working-directory: daemon
+        run: cargo build --bin daemon
+
+      - name: Run Headless Daemon Smoke Check
+        run: |
+          ./daemon/target/debug/daemon --version
+          ./daemon/target/debug/daemon --headless --check

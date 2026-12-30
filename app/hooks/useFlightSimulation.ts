@@ -27,6 +27,8 @@ export const useFlightSimulation = (addData: AddDataFn) => {
         // HORIZONTAL MOTION (Ground Speed)
         velNorth: 0, // m/s
         velEast: 0,  // m/s
+        posX: 0,     // m East
+        posY: 0,     // m North
         
         state: 0, // 0=Pad, 1=Boost, 2=Coast, 3=Drogue, 4=Main, 5=Landed
         airbrake: 0,
@@ -46,6 +48,8 @@ export const useFlightSimulation = (addData: AddDataFn) => {
             lon: 74.7946,
             velNorth: 0,
             velEast: 0,
+            posX: 0,
+            posY: 0,
             state: 0,
             airbrake: 0,
             maxAlt: 0
@@ -153,6 +157,8 @@ export const useFlightSimulation = (addData: AddDataFn) => {
 
             s.lat += dLat;
             s.lon += dLon;
+            s.posX += s.velEast * DT;
+            s.posY += s.velNorth * DT;
 
             // --- 4. SENSOR GENERATION ---
             // IMU Noise
@@ -188,7 +194,7 @@ export const useFlightSimulation = (addData: AddDataFn) => {
                     temp: temp,
                     gps_alt: s.altitude + 50, // Approx Base Alt
                     sats: 10,
-                    fix: 1,
+                    fix: 4,
                     ax: parseFloat(ax.toFixed(3)),
                     ay: parseFloat(ay.toFixed(3)),
                     az: parseFloat(az.toFixed(3)),
@@ -198,7 +204,14 @@ export const useFlightSimulation = (addData: AddDataFn) => {
                     gx: parseFloat(gx.toFixed(2)),
                     gy: parseFloat(gy.toFixed(2)),
                     gz: parseFloat(gz.toFixed(2)),
-                    mx: 0, my: 0, mz: 0
+                    mx: 0, my: 0, mz: 0,
+                    pos_x: s.posX,
+                    pos_y: s.posY,
+                    pos_z: s.altitude,
+                    vel_x: s.velEast,
+                    vel_y: s.velNorth,
+                    vel_z: s.velocity,
+                    computed_altitude: s.altitude,
                 }
             );
 

@@ -1,0 +1,51 @@
+# =====================================================================
+# TMIT Ground Station & Flight Telemetry Configuration
+# Generated automatically with field-ready defaults.
+# Edit this file for advanced launch-site setups; all core features work
+# directly from the UI without touching this file.
+# =====================================================================
+
+[server]
+# Port to listen on (default 3000; will automatically pick 3001+ if occupied)
+port = 3000
+
+# Set to true to allow teammate devices (phones, laptops) to connect over Wi-Fi / Hotspot.
+# When true, binds to 0.0.0.0; when false, binds to 127.0.0.1 (localhost only).
+public = true
+
+# Authentication token for remote configuration and serial control.
+# - "auto": generates a secure 6-character token displayed in the UI and terminal
+# - Any string: your custom secret password
+# - Guests connecting without the token get read-only access (telemetry & playback).
+auth_token = "auto"
+
+# Automatically try the next port (3001, 3002, ...) if port is already in use
+auto_port_pick = true
+
+[serial]
+# Serial port device (e.g. "COM3" on Windows, "/dev/cu.usbserial-110" on macOS/Linux).
+# Leave empty to pick visually from the UI or auto-detect on startup.
+port = ""
+
+# Telemetry baud rate
+baud_rate = 115200
+
+# Automatically connect if a single telemetry radio transceiver is plugged in
+auto_connect = true
+
+[storage]
+# Path to warm-path SQLite database
+db_path = "data/tmit.db"
+
+# Directory where raw bit-level session logs are saved
+sessions_dir = "sessions"
+
+# Directory where rotating operational logs are written
+logs_dir = "logs"
+
+# Warn when free disk space falls below this threshold in MB
+low_disk_threshold_mb = 1000
+
+[telemetry]
+# Enable direct onboard-state tracking and ENU orbit estimation
+tracker_enabled = true

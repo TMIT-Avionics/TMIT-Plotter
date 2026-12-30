@@ -55,6 +55,15 @@ export interface FlightDataPoint {
     snr?: number;
     address?: number;
     length?: number;
+
+    // Direct Tracker Local ENU Vectors
+    pos_x?: number;
+    pos_y?: number;
+    pos_z?: number;
+    vel_x?: number;
+    vel_y?: number;
+    vel_z?: number;
+    computed_altitude?: number;
 }
 
 // Map of parameter type → { plotData index, CSV header }
@@ -177,7 +186,7 @@ export const useFlightData = () => {
         fsmAltRefs.current.push(baroAlt);
         if (fsmAltRefs.current.length > 2) fsmAltRefs.current.shift();
         
-        fsmPressureRefs.current.push(currentP);
+        fsmPressureRefs.current.push(pressure_hpa);
         if (fsmPressureRefs.current.length > 2) fsmPressureRefs.current.shift();
 
         let computedState = fsmStateRef.current;
@@ -195,9 +204,10 @@ export const useFlightData = () => {
                 }
                 break;
             case 2: // COAST -> DROGUE
-                if (fsmMinPressureRef.current === null) fsmMinPressureRef.current = currentP;
-                if (currentP < fsmMinPressureRef.current) fsmMinPressureRef.current = currentP;
-                if ((currentP - fsmMinPressureRef.current) > 0.5) {
+                if (fsmMinPressureRef.current === null) fsmMinPressureRef.current = pressure_hpa;
+                if (pressure_hpa < fsmMinPressureRef.current) fsmMinPressureRef.current = pressure_hpa;
+                // Calibrated apogee: pressure rise of >= 0.5 hPa (approx 4.1m drop from apex)
+                if ((pressure_hpa - fsmMinPressureRef.current) > 0.5) {
                     computedState = 3;
                 }
                 break;
@@ -206,9 +216,10 @@ export const useFlightData = () => {
                     computedState = 4;
                 }
                 break;
-            case 4: // MAIN -> RECOVERY
+            case 4: // MAIN -> RECOVERY / LANDED
                 if (fsmPressureRefs.current.length === 2) {
-                    if (Math.abs(fsmPressureRefs.current[1] - fsmPressureRefs.current[0]) < 0.04) {
+                    // Calibrated landed threshold: delta P < 0.05 hPa (5 Pa) between samples
+                    if (Math.abs(fsmPressureRefs.current[1] - fsmPressureRefs.current[0]) < 0.05) {
                         computedState = 5;
                     }
                 }

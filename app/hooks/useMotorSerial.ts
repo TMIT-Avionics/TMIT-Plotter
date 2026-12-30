@@ -47,7 +47,7 @@ export const useMotorSerial = (onUpdate: (update: MotorTelemetry) => void) => {
         pendingMotorLogsRef.current = [];
     }, []);
 
-    const readLoop = async (reader: ReadableStreamDefaultReader<string>) => {
+    const readLoop = useCallback(async (reader: ReadableStreamDefaultReader<string>) => {
         let buffer = "";
         try {
             while (keepReading.current) {
@@ -130,9 +130,9 @@ export const useMotorSerial = (onUpdate: (update: MotorTelemetry) => void) => {
         } finally {
             reader.releaseLock();
         }
-    };
+    }, [addLog]);
 
-    const connect = useCallback(async () => {
+    const connect = useCallback(async (baudRate: number = 9600) => {
         const nav = navigator as any;
         if (!nav.serial) {
             addLog('SYS', "Web Serial API not supported in this browser.");
@@ -141,7 +141,7 @@ export const useMotorSerial = (onUpdate: (update: MotorTelemetry) => void) => {
 
         try {
             const port = await nav.serial.requestPort();
-            await port.open({ baudRate: 9600 }); 
+            await port.open({ baudRate }); 
             
             portRef.current = port;
             keepReading.current = true;
@@ -165,7 +165,7 @@ export const useMotorSerial = (onUpdate: (update: MotorTelemetry) => void) => {
             addLog('SYS', `Connection Failed: ${err}`);
             setIsConnected(false);
         }
-    }, [addLog]);
+    }, [addLog, readLoop]);
 
     const sendCommand = useCallback(async (cmd: string) => {
         const trimmed = cmd.trim();
