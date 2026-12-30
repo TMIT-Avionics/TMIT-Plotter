@@ -280,6 +280,9 @@ jobs:
           3. Plug in the USB telemetry transceiver. The UI will detect candidate radio ports and connect.
           4. Teammates can connect to your Windows Mobile Hotspot and scan the on-screen QR code.
           5. Hit the **Quit** button in the top bar to safely commit raw telemetry logs and database WAL before powering off.
+
+          ### Code Signing:
+          Free code signing for Windows builds is provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
           EOF
 
       - name: Create GitHub Release

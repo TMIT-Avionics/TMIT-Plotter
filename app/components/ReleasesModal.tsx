@@ -355,6 +355,29 @@ export default function ReleasesModal({
                     </div>
                 </div>
 
+                {/* Code Signing Attribution */}
+                <p className="px-6 pb-3 text-[11px] text-slate-500 dark:text-slate-400">
+                    Free code signing for Windows builds is provided by{' '}
+                    <a
+                        href="https://signpath.io/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                        SignPath.io
+                    </a>
+                    , certificate by{' '}
+                    <a
+                        href="https://signpath.org/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                        SignPath Foundation
+                    </a>
+                    .
+                </p>
+
                 {/* Footer */}
                 <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between">
                     <a
